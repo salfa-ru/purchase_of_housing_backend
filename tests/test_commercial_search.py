@@ -305,3 +305,21 @@ class CommercialSearchTest(TestCase):
 
         office = next(t for t in response.data['realty_type'] if t['type'] == 'Офис')
         self.assertTrue(office['is_commercial'])
+
+    def test_filter_options_have_trade_type(self):
+        """Тип сделки есть в справочнике, и его value понимает поиск"""
+        response = self.client.get(OPTIONS_URL)
+
+        self.assertEqual(
+            response.data['trade_type'],
+            [
+                {'value': 'sale', 'label': 'Продажа'},
+                {'value': 'rent', 'label': 'Аренда'},
+            ],
+        )
+        for option in response.data['trade_type']:
+            with self.subTest(value=option['value']):
+                search = self.client.get(
+                    COUNT_URL, {'is_commercial': 'true', 'trade_type': option['value']}
+                )
+                self.assertEqual(search.status_code, status.HTTP_200_OK)

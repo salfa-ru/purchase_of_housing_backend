@@ -447,6 +447,9 @@ class ChangeStatusUpdateAPIView(generics.UpdateAPIView):
         serializer.save()
 
 
+TRADE_TYPE_CHOICES = [('sale', 'Продажа'), ('rent', 'Аренда')]
+
+
 def choice_options(choices):
     """Значения из списка для фильтров: код уходит в запрос, подпись — на экран."""
     return [{'value': code, 'label': label} for code, label in choices]
@@ -465,6 +468,12 @@ def boolean_options(yes, no):
     'коммерческой недвижимости: value передаётся в фильтр (можно несколько через '
     'запятую), label показывается пользователю. У has_furniture и '
     'utilities_included value булев: true или false.\n\n'
+    'trade_type — тип сделки (продажа или аренда), value передаётся в параметр '
+    'trade_type поиска. Общий для жилой и коммерческой недвижимости.\n\n'
+    'Цена, площадь и этаж задаются диапазоном, перечислять тут нечего: '
+    'price_min/price_max, area_min/area_max, floor_min/floor_max, а для этажа '
+    'ещё not_first_floor и not_last_floor (true). Работают и для жилой, и для '
+    'коммерческой недвижимости.\n\n'
     'Сброс фильтров — только на клиенте: форма возвращается к значениям по '
     'умолчанию, а список не меняется, пока пользователь не нажмёт «Применить». '
     'Тогда клиент заново запрашивает поиск без сброшенных параметров. Отдельного '
@@ -480,6 +489,7 @@ class RealtyFilterOptionsView(views.APIView):
         commercial = CommercialCharacteristics
 
         data = {
+            'trade_type': choice_options(TRADE_TYPE_CHOICES),
             'realty_type': [
                 {'id': rt.id, 'type': rt.type, 'is_commercial': rt.is_commercial}
                 for rt in realty_values_models.RealtyType.objects.all()
