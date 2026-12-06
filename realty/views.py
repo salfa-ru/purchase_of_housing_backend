@@ -68,7 +68,9 @@ class BaseViewSet(viewsets.ModelViewSet):
     create=extend_schema(
         summary='Создание объявления о продаже недвижимости.',
         description='Создаёт новое объявление о продаже недвижимости. '
-        'Требуется авторизация. Все обязательные поля должны быть заполнены.',
+        'Требуется авторизация. Все обязательные поля должны быть заполнены.\n\n'
+        'Без фото объявление не создаётся: в photos_upload от 1 до 5 фото, '
+        'иначе 400. Последнее фото правкой тоже не убрать.',
     ),
     partial_update=extend_schema(
         summary='Частичное изменение объявления о продаже недвижимости.',
@@ -96,6 +98,8 @@ class SaleViewSet(BaseViewSet):
         summary='Создание объявления об аренде недвижимости.',
         description='Создаёт новое объявление об аренде недвижимости. '
         'Требуется авторизация. Все обязательные поля должны быть заполнены.\n\n'
+        'Без фото объявление не создаётся: в realty.photos_upload от 1 до 5 '
+        'фото, иначе 400. Последнее фото правкой тоже не убрать.\n\n'
         'У коммерческой аренды обязательны lease_type и utilities_included: '
         'без них придёт 400. У жилой аренды этих полей наоборот не бывает — '
         'если прислать в них значение, тоже будет 400; null в них для жилой '
@@ -168,10 +172,30 @@ class LastRealtyListView(generics.ListAPIView):
 ...
 
 
+COMMERCIAL_ONLY_PARAMS = (
+    'commercial_type',
+    'building_type',
+    'entrance',
+    'heating',
+    'finishing',
+    'lease_type',
+    'utilities_included',
+)
+
+
 def search_page_title(query_params):
     """Заголовок страницы поиска коммерческой недвижимости по фильтрам запроса.
-    Типы помещения можно передать через запятую: office,warehouse."""
-    if query_params.get('is_commercial', '').lower() not in ('true', '1'):
+    Типы помещения можно передать через запятую: office,warehouse.
+
+    Поиск коммерческий, если это сказано через is_commercial=true или если
+    передан фильтр, который бывает только у коммерции: выдача тогда тоже
+    коммерческая, и заголовок должен ей соответствовать."""
+    is_commercial = query_params.get('is_commercial', '').strip().lower()
+    if is_commercial in ('false', '0'):
+        return None
+    if is_commercial not in ('true', '1') and not any(
+        query_params.get(param) for param in COMMERCIAL_ONLY_PARAMS
+    ):
         return None
 
     trade_type = query_params.get('trade_type', '').strip().lower()
@@ -198,7 +222,13 @@ def search_page_title(query_params):
     'области, вместе с остальными фильтрами. Области задаются только целиком: '
     'если передана часть границ или минимум больше максимума — 400. Те же '
     'параметры понимают /api/realty/count/ и точки на карте '
-    '/api/realty-addresses/map-points/.',
+    '/api/realty-addresses/map-points/.\n\n'
+    'Несколько значений одного фильтра передаются одной строкой через запятую: '
+    'commercial_type=office,warehouse. Формат commercial_type[]=… не '
+    'поддерживается и даёт 400.\n\n'
+    'page_title — заголовок страницы для поиска коммерции: при '
+    'is_commercial=true или коммерческом фильтре (commercial_type, '
+    'building_type и т.п.). У поиска жилья — null.',
 )
 class RealtyListView(generics.ListAPIView):
     """Список объявлений."""

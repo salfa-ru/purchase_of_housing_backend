@@ -5,27 +5,38 @@
 from io import StringIO
 from unittest.mock import patch
 
+from django.core.files.base import ContentFile
 from django.core.management import call_command
 from django.test import TestCase
 from rest_framework import status
 from rest_framework.test import APIClient
 
+from config.constants import STATUS_ACTIVE_ID
 from realty.models import Realty
+from realty.serializers.serializers_realty import PHOTOS_REQUIRED
 from realty_addresses.models import City, District, Street, Zone
+from realty_photos.models import RealtyPhoto
 from realty_values.models import (
     CommunicationMethod,
+    RealtyAdvStatus,
     RealtyType,
     RoomsNumber,
     TradeParticipant,
 )
-from tests.factories import create_realty, create_user
+from tests.factories import (
+    PHOTO,
+    TemporaryMediaMixin,
+    create_realty,
+    create_user,
+)
 
 SALES_URL = '/api/realty/sales/'
 RENTS_URL = '/api/realty/rents/'
+STATUS_URL = '/api/realty/{}/status/'
 FAVORITES_URL = '/api/favorites/'
 
 
-class RealtyCreateIntegrityTest(TestCase):
+class RealtyCreateIntegrityTest(TemporaryMediaMixin, TestCase):
     """Если создание сорвалось, в базе не остаётся объявления без сделки."""
 
     @classmethod
@@ -64,6 +75,7 @@ class RealtyCreateIntegrityTest(TestCase):
             'price': 100000,
             'owner_type': self.owner_type.id,
             'communication_method': self.method.id,
+            'photos_upload': [PHOTO],
         }
         payload.update(overrides)
         return payload
@@ -114,6 +126,17 @@ class RealtyCreateIntegrityTest(TestCase):
         self.assertEqual(Realty.objects.count(), before)
 
     # --- Публикатор ---
+
+    def test_create_without_photos_is_rejected(self):
+        """Объявление без фото — 400 с пояснением: и без поля, и с пустым"""
+        without_field = self.payload()
+        without_field.pop('photos_upload')
+        for payload in (without_field, self.payload(photos_upload=[])):
+            with self.subTest(photos=payload.get('photos_upload', 'нет поля')):
+                response = self.client.post(SALES_URL, payload, format='json')
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(response.data['photos_upload'][0], PHOTOS_REQUIRED)
 
     def test_tenant_cannot_be_a_publisher(self):
         """Публикатором может быть только собственник или агент (ФТ-1.6.2)"""
@@ -278,6 +301,114 @@ class StreetDirectoryTest(TestCase):
         self.patch_street(name='Ленина')
 
         self.assertEqual(Street.objects.count(), before)
+
+    def test_duplicate_streets_do_not_break_update(self):
+        """Дубли в справочнике улиц не роняют правку адреса в 500"""
+        for _ in range(2):
+            Street.objects.create(
+                name='Ленина', city=self.city, zone=self.zone, district=self.district
+            )
+
+        response = self.patch_street(name='Ленина')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.realty.refresh_from_db()
+        self.assertEqual(self.realty.address.street.name, 'Ленина')
+
+
+class RealtyPhotosRequiredTest(TemporaryMediaMixin, TestCase):
+    """Без фото объявление не подаётся и не подаётся заново."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.owner = create_user('photoowner')
+        cls.archived, _ = RealtyAdvStatus.objects.get_or_create(status='В архиве')
+        cls.moderation, _ = RealtyAdvStatus.objects.get_or_create(status='На модерации')
+
+    def setUp(self):
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.owner)
+
+    def sale_url(self, realty):
+        return f'{SALES_URL}{realty.sale_profile.id}/'
+
+    def with_photo(self, realty):
+        RealtyPhoto.objects.create(
+            realty=realty, image=ContentFile(b'x', name='a.png'), sorter=1
+        )
+        return realty.realty_photos.get()
+
+    def test_last_photo_cannot_be_removed(self):
+        """Правка не может убрать последнее фото"""
+        realty = create_realty(self.owner, trade_type='sale')
+        self.with_photo(realty)
+
+        response = self.client.patch(
+            self.sale_url(realty), {'photos_upload': []}, format='json'
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(realty.realty_photos.count(), 1)
+
+    def test_photo_can_be_replaced(self):
+        """Старое фото можно заменить новым"""
+        realty = create_realty(self.owner, trade_type='sale')
+        self.with_photo(realty)
+
+        response = self.client.patch(
+            self.sale_url(realty), {'photos_upload': [PHOTO]}, format='json'
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(realty.realty_photos.count(), 1)
+
+    def test_edit_without_photo_fields_is_allowed(self):
+        """Правка без полей фото у старого объявления без фото проходит"""
+        realty = create_realty(self.owner, trade_type='sale')
+
+        response = self.client.patch(
+            self.sale_url(realty), {'description': 'Новое'}, format='json'
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_resubmit_without_photos_is_rejected(self):
+        """Из архива на модерацию без фото не подать"""
+        realty = create_realty(self.owner, realty_status=self.archived)
+
+        response = self.client.patch(
+            STATUS_URL.format(realty.id),
+            {'realty_status': self.moderation.id},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_resubmit_with_photo_is_allowed(self):
+        """С фото объявление из архива подаётся заново"""
+        realty = create_realty(self.owner, realty_status=self.archived)
+        self.with_photo(realty)
+
+        response = self.client.patch(
+            STATUS_URL.format(realty.id),
+            {'realty_status': self.moderation.id},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+
+class PublishedAtOnCreateTest(TestCase):
+    """Объявление, заведённое сразу активным, получает дату публикации."""
+
+    def test_created_active_gets_published_at(self):
+        """Без даты оно не попало бы в «новые» и не ушло бы в архив по сроку"""
+        active, _ = RealtyAdvStatus.objects.get_or_create(
+            id=STATUS_ACTIVE_ID, defaults={'status': 'Активно'}
+        )
+        realty = create_realty(create_user('activeowner'), realty_status=active)
+
+        self.assertIsNotNone(realty.published_at)
 
 
 class FavoriteBadRequestTest(TestCase):

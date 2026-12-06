@@ -128,4 +128,7 @@ class RealtyStatusUpdateSerializer(serializers.ModelSerializer):
                 f'только на {ALLOWED_TRANSITIONS[current]}.'
             )
 
+        if str(value) == constants.REALTY_STATUS and not obj.realty_photos.exists():
+            raise ValidationError(realty_serializers.PHOTOS_REQUIRED)
+
         return value

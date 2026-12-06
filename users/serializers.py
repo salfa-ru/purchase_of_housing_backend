@@ -158,6 +158,20 @@ class UserProfileUpdateSerializer(serializers.ModelSerializer):
         ],
     )
 
+    SERVICE_FIELDS = ('id', 'is_active', 'is_deleted', 'is_staff', 'is_superuser')
+
+    def validate(self, data):
+        """Служебное поле в запросе — 400. Раньше оно молча пропускалось,
+        и клиент считал, что поменял его."""
+        errors = {
+            field: 'Это поле нельзя изменить через профиль.'
+            for field in self.SERVICE_FIELDS
+            if field in self.initial_data
+        }
+        if errors:
+            raise serializers.ValidationError(errors)
+        return data
+
     class Meta:
         model = User
         fields = ['first_name', 'last_name', 'avatar']

@@ -212,6 +212,9 @@ class RealtyBaseSerializer(serializers.ModelSerializer):
         return None
 
 
+PHOTOS_REQUIRED = (
+    'Добавьте хотя бы одну фотографию: объявление без фото не публикуется.'
+)
 COMMERCIAL_REQUIRED = (
     'Для коммерческой недвижимости нужно заполнить характеристики помещения: '
     'как минимум тип здания (building_type).'
@@ -373,11 +376,9 @@ class RealtyCreateSerializer(serializers.ModelSerializer):
 
         num_photos = len(value)
 
-        if not (
-            constants.NUMBER_OF_PHOTOS_MIN
-            <= num_photos
-            <= constants.NUMBER_OF_PHOTOS_MAX
-        ):
+        if num_photos < constants.NUMBER_OF_PHOTOS_MIN:
+            raise serializers.ValidationError(PHOTOS_REQUIRED)
+        if num_photos > constants.NUMBER_OF_PHOTOS_MAX:
             raise serializers.ValidationError(
                 f'The number of photos must be between '
                 f'{constants.NUMBER_OF_PHOTOS_MIN} and '
@@ -400,6 +401,26 @@ class RealtyCreateSerializer(serializers.ModelSerializer):
         if instance is None and self.root is not self:
             instance = self.root.instance
         return getattr(instance, 'realty', instance)
+
+    def _validate_photos(self, data):
+        """Без фото объявление не подаётся (ФТ). Пустой photos_upload ловит
+        проверка самого поля; здесь — запрос, где фото не передали вовсе,
+        и старое поле uploaded_photos_to_remove, убирающее последнее фото."""
+        realty = self._realty_instance()
+        if data.get('photos_upload'):
+            return
+
+        if realty is None:
+            left = len(data.get('uploaded_photos') or [])
+        elif data.get('uploaded_photos_to_remove'):
+            left = realty.realty_photos.exclude(
+                id__in=data['uploaded_photos_to_remove']
+            ).count() + len(data.get('uploaded_photos') or [])
+        else:
+            return
+
+        if not left:
+            raise serializers.ValidationError({'photos_upload': PHOTOS_REQUIRED})
 
     def _validate_commercial_type(self, data):
         """Тип коммерции обязателен для коммерческой и запрещён для жилой."""
@@ -513,6 +534,7 @@ class RealtyCreateSerializer(serializers.ModelSerializer):
     def validate(self, data):
         self._validate_commercial_type(data)
         self._validate_by_realty_kind(data)
+        self._validate_photos(data)
 
         warnings = []
 

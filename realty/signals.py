@@ -38,6 +38,11 @@ def handle_realty_save(sender, instance, **kwargs):
     в архив по сроку."""
 
     if instance.id is None:
+        if (
+            instance.realty_status_id == STATUS_ACTIVE_ID
+            and instance.published_at is None
+        ):
+            instance.published_at = timezone.now()
         return
 
     try:
