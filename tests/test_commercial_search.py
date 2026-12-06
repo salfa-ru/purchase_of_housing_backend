@@ -1,6 +1,8 @@
 """Поиск коммерческой недвижимости: назначение с множественным выбором,
 новые фильтры, жилой поиск по умолчанию, справочник значений."""
 
+from datetime import UTC, datetime
+
 from django.test import TestCase
 from rest_framework import status
 from rest_framework.test import APIClient
@@ -19,6 +21,7 @@ LIST_URL = '/api/realty/'
 COUNT_URL = '/api/realty/count/'
 MAP_POINTS_URL = '/api/realty-addresses/map-points/'
 OPTIONS_URL = '/api/realty/filter-options/'
+FIXED_DATE = datetime(2026, 11, 17, 14, 15, tzinfo=UTC)
 
 WHOLE_MAP = {
     'top_left_latitude': 56.0,
@@ -162,6 +165,53 @@ class CommercialSearchTest(TestCase):
         self.assertEqual(
             response.data['page_title'], 'Купить офисное помещение в Москве'
         )
+
+    def test_page_title_without_is_commercial(self):
+        """Коммерческий фильтр без is_commercial: выдача и заголовок коммерческие"""
+        response = self.client.get(
+            LIST_URL, {'trade_type': 'sale', 'commercial_type': 'office'}
+        )
+
+        self.assertEqual(
+            {item['id'] for item in response.data['results']}, {self.office.id}
+        )
+        self.assertEqual(
+            response.data['page_title'], 'Купить офисное помещение в Москве'
+        )
+
+    def test_residential_search_has_no_page_title(self):
+        """Поиск жилья — заголовка нет"""
+        for params in ({'trade_type': 'sale'}, {'is_commercial': 'false'}):
+            with self.subTest(params=params):
+                response = self.client.get(LIST_URL, params)
+                self.assertIsNone(response.data['page_title'])
+
+    def test_list_with_brackets_is_rejected(self):
+        """commercial_type[]=… — 400 с подсказкой, а не вся выдача"""
+        response = self.client.get(
+            LIST_URL + '?commercial_type[]=office&commercial_type[]=warehouse'
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('office,warehouse', str(response.data['commercial_type[]']))
+
+    def test_sorting_by_date_does_not_repeat_listings(self):
+        """При одинаковой дате публикации страницы не повторяют объявления"""
+        Realty.objects.update(published_at=FIXED_DATE)
+        ids = []
+        page = 1
+        while True:
+            response = self.client.get(
+                LIST_URL,
+                {'is_commercial': 'true', 'ordering': '-published_at', 'page': page},
+            )
+            ids += [item['id'] for item in response.data['results']]
+            if not response.data['next']:
+                break
+            page += 1
+
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(ids, sorted(ids, reverse=True))
 
     def test_map_points_follow_the_same_rule(self):
         """На карте по умолчанию жилая, с is_commercial=true — коммерческая"""

@@ -175,6 +175,15 @@ ADDRESS_FIELDS = (
 )
 
 
+def find_or_create(model, values):
+    """Готовая запись с такими значениями или новая.
+
+    В справочнике бывают дубли, оставшиеся от старой правки адресов, и
+    get_or_create на них падает с 500. Берётся самая ранняя из одинаковых."""
+    found = model.objects.filter(**values).order_by('id').first()
+    return found if found is not None else model.objects.create(**values)
+
+
 def resolve_street(street_data, current=None):
     """Подбирает улицу под переданные данные, недостающее берёт у текущей.
 
@@ -188,8 +197,7 @@ def resolve_street(street_data, current=None):
         else (getattr(current, field) if current is not None else None)
         for field in STREET_FIELDS
     }
-    street, _ = address_models.Street.objects.get_or_create(**values)
-    return street
+    return find_or_create(address_models.Street, values)
 
 
 def resolve_address(address_data, current=None):
@@ -210,8 +218,7 @@ def resolve_address(address_data, current=None):
         for field in ADDRESS_FIELDS
     }
     values['street'] = street
-    address, _ = address_models.Address.objects.get_or_create(**values)
-    return address
+    return find_or_create(address_models.Address, values)
 
 
 class AddressCreateSerializer(serializers.ModelSerializer):

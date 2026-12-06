@@ -1,6 +1,10 @@
 """Общие хелперы для тестов: собирают объекты со всеми обязательными связями."""
 
+import shutil
+import tempfile
+
 from django.contrib.auth import get_user_model
+from django.test import override_settings
 
 from realty.models import Realty, Rent, Sale
 from realty_addresses.models import Address
@@ -16,6 +20,28 @@ from realty_values.models import (
 )
 
 User = get_user_model()
+
+PHOTO = (
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4'
+    'nGM4ceIEAAS0AlkWLoFAAAAAAElFTkSuQmCC'
+)
+
+
+class TemporaryMediaMixin:
+    """Фото из тестов пишутся во временную папку, а не в media проекта."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._media_root = tempfile.mkdtemp()
+        cls._media_override = override_settings(MEDIA_ROOT=cls._media_root)
+        cls._media_override.enable()
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls._media_override.disable()
+        shutil.rmtree(cls._media_root, ignore_errors=True)
 
 
 def create_user(username, **kwargs):

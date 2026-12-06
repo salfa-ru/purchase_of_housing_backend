@@ -11,6 +11,26 @@ from .models import Realty, Rent
 TRADE_TYPE_SALE_VALUES = frozenset({'sale', constants.SALE_TRADE_TYPE.lower()})
 TRADE_TYPE_RENT_VALUES = frozenset({'rent', constants.RENT_TRADE_TYPE.lower()})
 
+LIST_SYNTAX = (
+    'Списки передаются одной строкой через запятую: {param}=office,warehouse. '
+    'Формат {param}[]=… не поддерживается.'
+)
+
+
+class StableOrdering(django_filters.OrderingFilter):
+    """Сортировка с уникальным довеском -id в конце.
+
+    У многих объявлений одна и та же дата публикации, и без довеска порядок
+    между ними произвольный: одно объявление попадает и на первую страницу,
+    и на вторую."""
+
+    def filter(self, qs, value):
+        if not value:
+            return qs
+        ordering = [self.get_ordering_value(param) for param in value]
+        return qs.order_by(*ordering, '-id')
+
+
 STREET_TYPE_SYNONYMS = (
     ('проспект', 'пр-кт', 'пр-т', 'просп', 'пр'),
     ('улица', 'ул.', 'ул-ца', 'ул'),
@@ -267,7 +287,7 @@ class RealtyFilter(PriceRangeFilterSet):
         max_value=180,
         label='Выделенная область: восточная граница (долгота)',
     )
-    ordering = django_filters.OrderingFilter(
+    ordering = StableOrdering(
         fields={
             'published_at': 'published_at',
             'price': 'price',
@@ -349,11 +369,25 @@ class RealtyFilter(PriceRangeFilterSet):
         self.queryset = self.queryset.filter(is_deleted=False, owner__is_deleted=False)
 
     def filter_queryset(self, queryset):
+        self._validate_list_syntax()
         self._validate_booleans()
         self._validate_area(self.form.cleaned_data)
         if self.residential_by_default and self._kind_not_chosen():
             queryset = queryset.filter(realty_type__is_commercial=False)
         return super().filter_queryset(queryset)
+
+    def _validate_list_syntax(self):
+        """commercial_type[]=office фильтр не понимает и раньше молча
+        пропускал, отдавая всю выдачу вместе с жилой."""
+        if not self.data:
+            return
+        errors = {
+            key: LIST_SYNTAX.format(param=key[:-2])
+            for key in self.data
+            if key.endswith('[]') and key[:-2] in self.filters
+        }
+        if errors:
+            raise ValidationError(errors)
 
     def _validate_booleans(self):
         """Опечатка в булевом параметре — 400, а не тихо проигнорированный фильтр."""

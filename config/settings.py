@@ -268,6 +268,7 @@ CORS_ALLOWED_ORIGINS = [
     'https://estate.ktsf.ru',
     'https://front.test.estate.ktsf.ru',
     'https://house-react-ten.vercel.app',
+    'https://house-react-pearl.vercel.app',
 ]
 
 extra_cors_origins = os.getenv('EXTRA_CORS_ALLOWED_ORIGINS')

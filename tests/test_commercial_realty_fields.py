@@ -25,7 +25,12 @@ from realty_values.models import (
     RoomsNumber,
     TradeParticipant,
 )
-from tests.factories import create_realty, create_user
+from tests.factories import (
+    PHOTO,
+    TemporaryMediaMixin,
+    create_realty,
+    create_user,
+)
 
 SALES_URL = '/api/realty/sales/'
 RENTS_URL = '/api/realty/rents/'
@@ -47,7 +52,7 @@ def detail_url(realty_id):
     return f'/api/realty/{realty_id}/'
 
 
-class CommercialRealtyFieldsTest(TestCase):
+class CommercialRealtyFieldsTest(TemporaryMediaMixin, TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.user = create_user('commercialseller')
@@ -80,6 +85,7 @@ class CommercialRealtyFieldsTest(TestCase):
             'price': 100000,
             'owner_type': self.owner_type.id,
             'communication_method': self.method.id,
+            'photos_upload': [PHOTO],
         }
         if commercial:
             payload['commercial_type'] = 'office'
