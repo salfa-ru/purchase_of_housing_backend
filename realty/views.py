@@ -138,7 +138,6 @@ class RentViewSet(BaseViewSet):
 class LastRealtyListView(generics.ListAPIView):
     """Последние 3 объявления."""
 
-    serializer_class = realty_serializers.ShortRealtySerializer
     filter_backends = (DjangoFilterBackend,)
     filterset_class = LatestRealtyFilter
     pagination_class = LatestRealtyPagination
@@ -154,6 +153,12 @@ class LastRealtyListView(generics.ListAPIView):
         )
         .order_by('-published_at', '-id')
     )
+
+    def get_serializer_class(self):
+        """Как в общей выдаче: анониму — карточка без данных владельца."""
+        if self.request.user and self.request.user.is_authenticated:
+            return realty_serializers.ShortRealtySerializer
+        return realty_serializers.RealtyPublicSerializer
 
     def filter_queryset(self, queryset):
         trade_type = self.request.query_params.get('trade_type')

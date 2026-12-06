@@ -2,19 +2,30 @@
 проверяются, удалённое объявление в избранное не попадает, а команда ревизии
 находит и чинит записи, которые через API появиться не могли."""
 
-from io import StringIO
+import base64
+from io import BytesIO, StringIO
 from unittest.mock import patch
 
 from django.core.files.base import ContentFile
 from django.core.management import call_command
 from django.test import TestCase
+from PIL import Image
 from rest_framework import status
 from rest_framework.test import APIClient
 
 from config.constants import STATUS_ACTIVE_ID
 from realty.models import Realty
-from realty.serializers.serializers_realty import PHOTOS_REQUIRED
-from realty_addresses.models import City, District, Street, Zone
+from realty.serializers.serializers_realty import (
+    PHOTO_NOT_OWN,
+    PHOTO_REPEATED,
+    PHOTO_UNREADABLE,
+    PHOTO_WRONG_FORMAT,
+    PHOTO_WRONG_ITEM,
+    PHOTOS_NOT_A_LIST,
+    PHOTOS_REQUIRED,
+    PHOTOS_TOO_MANY,
+)
+from realty_addresses.models import Address, City, District, Street, Zone
 from realty_photos.models import RealtyPhoto
 from realty_values.models import (
     CommunicationMethod,
@@ -33,6 +44,7 @@ from tests.factories import (
 SALES_URL = '/api/realty/sales/'
 RENTS_URL = '/api/realty/rents/'
 STATUS_URL = '/api/realty/{}/status/'
+LATEST_URL = '/api/realty/latest/'
 FAVORITES_URL = '/api/favorites/'
 
 
@@ -221,6 +233,19 @@ class AuditRealtyCommandTest(TestCase):
         self.assertIn(f'#{self.wrong_type.id}', output)
         self.assertNotIn(f'#{self.good.id}', output)
 
+    def test_report_finds_published_without_photos(self):
+        """Опубликованное объявление без фото попадает в отчёт"""
+        active, _ = RealtyAdvStatus.objects.get_or_create(
+            id=STATUS_ACTIVE_ID, defaults={'status': 'Активно'}
+        )
+        Realty.objects.filter(pk=self.good.pk).update(realty_status=active)
+
+        output = self.run_command()
+
+        self.assertIn(
+            f'Опубликованное объявление без фото: 1\n  #{self.good.id}', output
+        )
+
     def test_report_changes_nothing(self):
         """Без --fix данные не трогаются"""
         self.run_command()
@@ -238,6 +263,64 @@ class AuditRealtyCommandTest(TestCase):
         self.assertIsNone(self.wrong_type.commercial_type)
         self.assertTrue(self.without_trade.is_deleted)
         self.assertFalse(self.good.is_deleted)
+
+
+class AuditDuplicatesTest(TestCase):
+    """Команда ревизии находит и сливает дубли улиц и адресов."""
+
+    @classmethod
+    def setUpTestData(cls):
+        owner = create_user('dupowner')
+        cls.city = City.objects.create(name='Москва')
+        cls.first, cls.second = (
+            Street.objects.create(name='Арбат', city=cls.city) for _ in range(2)
+        )
+        cls.other = Street.objects.create(name='Арбат', city=cls.city, zone=None)
+        cls.different = Street.objects.create(name='Тверская', city=cls.city)
+        cls.realties = [create_realty(owner), create_realty(owner)]
+        # Два одинаковых дома, каждый на своей копии улицы
+        for realty, street in zip(cls.realties, (cls.first, cls.second), strict=True):
+            Address.objects.filter(pk=realty.address_id).update(
+                street=street, house_number='5', latitude=55.75, longitude=37.6
+            )
+
+    def run_command(self, *args):
+        out = StringIO()
+        call_command('audit_realty', *args, stdout=out)
+        return out.getvalue()
+
+    def test_report_counts_duplicates(self):
+        """Отчёт считает лишние копии и ничего не меняет"""
+        output = self.run_command()
+
+        self.assertIn('Дубли улиц: 2 лишних', output)
+        self.assertIn('«Арбат» × 3', output)
+        self.assertEqual(Street.objects.filter(name='Арбат').count(), 3)
+
+    def test_fix_merges_streets_and_then_addresses(self):
+        """С --fix остаётся одна улица и один адрес, объявления на месте"""
+        self.run_command('--fix')
+
+        self.assertEqual(
+            list(Street.objects.filter(name='Арбат').values_list('id', flat=True)),
+            [self.first.id],
+        )
+        self.assertTrue(Street.objects.filter(pk=self.different.pk).exists())
+        addresses = {
+            Realty.objects.get(pk=realty.pk).address_id for realty in self.realties
+        }
+        self.assertEqual(len(addresses), 1)
+        self.assertEqual(
+            Address.objects.get(pk=addresses.pop()).street_id, self.first.id
+        )
+
+    def test_fix_is_repeatable(self):
+        """Второй прогон уже ничего не находит"""
+        self.run_command('--fix')
+        output = self.run_command()
+
+        self.assertIn('Дубли улиц: нет', output)
+        self.assertIn('Дубли адресов: нет', output)
 
 
 class StreetDirectoryTest(TestCase):
@@ -396,6 +479,183 @@ class RealtyPhotosRequiredTest(TemporaryMediaMixin, TestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+
+def picture_bytes(image_format):
+    """Настоящая картинка 1×1 в нужном формате."""
+    buffer = BytesIO()
+    Image.new('RGB', (1, 1)).save(buffer, image_format)
+    return buffer.getvalue()
+
+
+def base64_photo(raw, mime='image/png'):
+    return f'data:{mime};base64,{base64.b64encode(raw).decode()}'
+
+
+class PhotoErrorsTest(TemporaryMediaMixin, TestCase):
+    """Ошибки фото понятны пользователю и не роняют сервер."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.owner = create_user('photoerrors')
+        cls.sale = create_realty(cls.owner, trade_type='sale')
+        cls.rent = create_realty(cls.owner, trade_type='rent')
+        cls.stranger_realty = create_realty(create_user('photostranger'))
+
+    def setUp(self):
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.owner)
+
+    def photo_of(self, realty):
+        return RealtyPhoto.objects.create(
+            realty=realty, image=ContentFile(b'x', name='a.png'), sorter=1
+        )
+
+    def patch_sale(self, photos):
+        return self.client.patch(
+            f'{SALES_URL}{self.sale.sale_profile.id}/',
+            {'photos_upload': photos},
+            format='json',
+        )
+
+    def patch_rent(self, photos):
+        return self.client.patch(
+            f'{RENTS_URL}{self.rent.rent_profile.id}/',
+            {'realty': {'photos_upload': photos}},
+            format='json',
+        )
+
+    def assert_photo_error(self, response, message):
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(message, str(response.data))
+
+    def test_too_many_photos(self):
+        """Шесть фото — 400 с понятным лимитом"""
+        self.assert_photo_error(
+            self.patch_sale([PHOTO] * 6), PHOTOS_TOO_MANY.format(max=5)
+        )
+
+    def test_repeated_photo(self):
+        """Одно фото дважды — 400"""
+        photo = self.photo_of(self.sale)
+        self.assert_photo_error(self.patch_sale([photo.id, photo.id]), PHOTO_REPEATED)
+
+    def test_foreign_photo_in_sale_and_rent(self):
+        """Чужое фото не подставить ни в продажу, ни в аренду"""
+        foreign = self.photo_of(self.stranger_realty)
+        message = PHOTO_NOT_OWN.format(photo_id=foreign.id)
+        for name, send in (('sale', self.patch_sale), ('rent', self.patch_rent)):
+            with self.subTest(trade=name):
+                self.assert_photo_error(send([foreign.id]), message)
+        self.assertEqual(foreign.realty_id, self.stranger_realty.id)
+
+    def test_own_photo_in_rent_is_kept(self):
+        """Своё фото в аренде проходит проверку"""
+        own = self.photo_of(self.rent)
+        response = self.patch_rent([own.id, PHOTO])
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(self.rent.realty_photos.count(), 2)
+
+    def test_wrong_shapes(self):
+        """Не список, не фото и битая строка — 400 по-русски, а не 500"""
+        for photos, message in (
+            ('data:image/png;base64,AAAA', PHOTOS_NOT_A_LIST),
+            ([{'id': 1}], PHOTO_WRONG_ITEM),
+            ([True], PHOTO_WRONG_ITEM),
+            (['data:image/png'], PHOTO_UNREADABLE),
+            (['data:image/png;base64,A'], PHOTO_UNREADABLE),
+        ):
+            with self.subTest(photos=photos):
+                self.assert_photo_error(self.patch_sale(photos), message)
+
+    def test_not_a_picture_is_rejected(self):
+        """Пустая строка, мусор и не-картинка не сохраняются как фото"""
+        for photos, message in (
+            (['data:image/png;base64,'], PHOTO_UNREADABLE),
+            (['data:image/png;base64,!!!!'], PHOTO_UNREADABLE),
+            ([base64_photo(b'hello, world')], PHOTO_WRONG_FORMAT),
+            ([base64_photo(picture_bytes('GIF'))], PHOTO_WRONG_FORMAT),
+        ):
+            with self.subTest(photos=photos[0][:40]):
+                self.assert_photo_error(self.patch_sale(photos), message)
+        self.assertFalse(self.sale.realty_photos.exists())
+
+    def test_extension_comes_from_content(self):
+        """Расширение файла — по содержимому, а не по заголовку строки"""
+        disguised = base64_photo(picture_bytes('PNG'), mime='image/svg+xml')
+
+        response = self.patch_sale([disguised])
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertTrue(self.sale.realty_photos.get().image.name.endswith('.png'))
+
+    def test_phone_jpeg_with_extra_frames_is_accepted(self):
+        """JPEG с дополнительными кадрами (MPO) — обычное фото с телефона"""
+        buffer = BytesIO()
+        Image.new('RGB', (2, 2)).save(
+            buffer, 'MPO', save_all=True, append_images=[Image.new('RGB', (2, 2))]
+        )
+
+        response = self.patch_sale([base64_photo(buffer.getvalue(), 'image/jpeg')])
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertTrue(self.sale.realty_photos.get().image.name.endswith('.jpg'))
+
+    def test_base64_with_line_breaks_is_accepted(self):
+        """Переносы строк внутри base64 не мешают"""
+        head, body = PHOTO.split(',', 1)
+        wrapped = (
+            head + ',' + '\n'.join(body[i : i + 20] for i in range(0, len(body), 20))
+        )
+
+        response = self.patch_sale([wrapped])
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_broken_photo_in_old_field(self):
+        """Старое поле uploaded_photos на битой строке — 400, а не 500"""
+        response = self.client.patch(
+            f'{SALES_URL}{self.sale.sale_profile.id}/',
+            {'uploaded_photos': ['data:image/png']},
+            format='json',
+        )
+
+        self.assert_photo_error(response, PHOTO_UNREADABLE)
+
+
+class LatestRealtyPrivacyTest(TestCase):
+    """«Последние» показывают данные владельца только авторизованным."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.owner = create_user('latestowner', first_name='Иван')
+        active, _ = RealtyAdvStatus.objects.get_or_create(
+            id=STATUS_ACTIVE_ID, defaults={'status': 'Активно'}
+        )
+        cls.realty = create_realty(cls.owner, trade_type='sale', realty_status=active)
+
+    def card(self, client):
+        response = client.get(LATEST_URL, {'trade_type': 'sale'})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return next(
+            item for item in response.data['results'] if item['id'] == self.realty.id
+        )
+
+    def test_anonymous_does_not_see_owner(self):
+        """Аноним не видит имени и id владельца"""
+        card = self.card(APIClient())
+
+        self.assertNotIn('owner_name', card)
+        self.assertNotIn('owner_id', card)
+        self.assertIn('commission', card)
+
+    def test_authenticated_sees_owner(self):
+        """Авторизованный видит, как и раньше"""
+        client = APIClient()
+        client.force_authenticate(user=create_user('latestviewer'))
+
+        self.assertEqual(self.card(client)['owner_name'], 'Иван')
 
 
 class PublishedAtOnCreateTest(TestCase):
