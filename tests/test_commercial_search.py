@@ -186,6 +186,25 @@ class CommercialSearchTest(TestCase):
                 response = self.client.get(LIST_URL, params)
                 self.assertIsNone(response.data['page_title'])
 
+    def test_card_shows_deal_terms_to_anonymous(self):
+        """В карточке выдачи и без входа видны комиссия и условия аренды"""
+        Realty.objects.filter(pk=self.retail_rent.pk).update(commission=15000)
+
+        response = self.client.get(
+            LIST_URL, {'is_commercial': 'true', 'trade_type': 'rent'}
+        )
+
+        card = next(
+            item
+            for item in response.data['results']
+            if item['id'] == self.retail_rent.id
+        )
+        self.assertEqual(card['commission'], 15000)
+        self.assertIn('lease_type', card['rent'])
+        self.assertIn('utilities_included', card['rent'])
+        self.assertIn('deposit', card['rent']['lease_payments'])
+        self.assertNotIn('owner_name', card)
+
     def test_list_with_brackets_is_rejected(self):
         """commercial_type[]=… — 400 с подсказкой, а не вся выдача"""
         response = self.client.get(

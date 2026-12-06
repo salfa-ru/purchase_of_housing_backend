@@ -1,9 +1,11 @@
 import base64
+from io import BytesIO
 
 from django.core.files.base import ContentFile
 from django.db import transaction
 from django.db.models import Max
 from drf_spectacular.utils import extend_schema_field
+from PIL import Image
 from rest_framework import serializers
 from rest_framework.relations import SlugRelatedField
 
@@ -18,18 +20,58 @@ from realty_specificities import models as specificities_models
 from realty_specificities import serializers as specif_serializers
 from realty_values import models as values_models
 
+PHOTOS_NOT_A_LIST = (
+    'Фото передаются списком: base64-строки новых фото и id уже загруженных.'
+)
+PHOTO_UNREADABLE = (
+    'Не удалось прочитать фото. Пришлите его строкой вида data:image/jpeg;base64,….'
+)
+PHOTO_WRONG_ITEM = (
+    'Каждое фото — строка вида data:image/jpeg;base64,… или id уже '
+    'загруженного фото.'
+)
+# MPO — тот же JPEG с дополнительными кадрами: так сохраняют снимки многие
+# телефоны, и Pillow называет такой файл MPO, а не JPEG
+PHOTO_FORMATS = {'JPEG': 'jpg', 'MPO': 'jpg', 'PNG': 'png', 'WEBP': 'webp'}
+PHOTO_WRONG_FORMAT = 'Фото должно быть картинкой в формате JPG, PNG или WEBP.'
+PHOTO_NOT_OWN = 'Фото с id {photo_id} не относится к этому объявлению.'
+PHOTO_REPEATED = 'Одно и то же фото указано дважды.'
+PHOTOS_TOO_MANY = 'Можно загрузить не больше {max} фото.'
+
+
+def decode_photo(data):
+    """data:image/jpeg;base64,… → файл.
+
+    Base64 разбирается строго: раньше посторонние символы молча
+    выкидывались, и пустая строка или мусор сохранялись как пустой файл,
+    проходя обязательность фото. Внутри должна быть настоящая картинка:
+    формат определяется по содержимому, а не по заголовку строки, и от него
+    же берётся расширение файла."""
+    try:
+        _header, encoded = data.split(';base64,')
+        raw = base64.b64decode(''.join(encoded.split()), validate=True)
+    except (ValueError, TypeError) as err:
+        raise serializers.ValidationError(PHOTO_UNREADABLE) from err
+    if not raw:
+        raise serializers.ValidationError(PHOTO_UNREADABLE)
+
+    try:
+        with Image.open(BytesIO(raw)) as picture:
+            image_format = picture.format
+            picture.verify()
+    except Exception as err:  # Pillow бросает на мусоре очень разное
+        raise serializers.ValidationError(PHOTO_WRONG_FORMAT) from err
+    if image_format not in PHOTO_FORMATS:
+        raise serializers.ValidationError(PHOTO_WRONG_FORMAT)
+
+    return ContentFile(raw, name=f'img.{PHOTO_FORMATS[image_format]}')
+
 
 class Base64ImageField(serializers.ImageField):
     def to_internal_value(self, data):
         if isinstance(data, str) and data.startswith('data:image'):
-            return self._decode_image(data)
-        else:
-            raise serializers.ValidationError('invalid image data')
-
-    def _decode_image(self, data):
-        format, img = data.split(';base64,')
-        ext = format.split('/')[-1]
-        return ContentFile(base64.b64decode(img), name='img.' + ext)
+            return decode_photo(data)
+        raise serializers.ValidationError(PHOTO_UNREADABLE)
 
 
 class PhotoUploadField(serializers.ListField):
@@ -39,27 +81,16 @@ class PhotoUploadField(serializers.ListField):
 
     def to_internal_value(self, data):
         if not isinstance(data, list):
-            raise serializers.ValidationError('Expected a list of images or IDs.')
+            raise serializers.ValidationError(PHOTOS_NOT_A_LIST)
 
         processed_data = []
         for item in data:
             if isinstance(item, str) and item.startswith('data:image'):
-                try:
-                    format, img_str = item.split(';base64,')
-                    ext = format.split('/')[-1]
-                    processed_data.append(
-                        ContentFile(base64.b64decode(img_str), name='img.' + ext)
-                    )
-                except Exception as err:
-                    raise serializers.ValidationError(
-                        'Invalid base64 image format.'
-                    ) from err
-            elif isinstance(item, int):
+                processed_data.append(decode_photo(item))
+            elif isinstance(item, int) and not isinstance(item, bool):
                 processed_data.append(item)
             else:
-                raise serializers.ValidationError(
-                    'Each item must be a base64 image string or an integer ID.'
-                )
+                raise serializers.ValidationError(PHOTO_WRONG_ITEM)
         return processed_data
 
 
@@ -292,9 +323,11 @@ class RealtyCreateSerializer(serializers.ModelSerializer):
     photos_upload = PhotoUploadField(
         required=False,
         write_only=True,
-        help_text='Новое поле: Список новых фотографий (base64) или ID существующих для'
-        ' '
-        'обновления/сортировки',
+        help_text='Фото объявления, от 1 до 5. Новое фото — строка '
+        '«data:image/jpeg;base64,…», уже загруженное — его id. При правке список '
+        'заменяет фото целиком: фото, которых нет в списке, удаляются, порядок '
+        'в списке — порядок показа. id можно указывать только у фото этого же '
+        'объявления.',
     )
     warnings = serializers.SerializerMethodField(read_only=True)
 
@@ -353,36 +386,31 @@ class RealtyCreateSerializer(serializers.ModelSerializer):
         return owner_type
 
     def validate_photos_upload(self, value):
-        if self.instance:
-            realty_instance = (
-                self.instance.realty
-                if hasattr(self.instance, 'realty')
-                else self.instance
+        """id в списке — только фото этого же объявления. Объявление берётся
+        через _realty_instance: в аренде сериализатор вложенный, и своего
+        instance у него нет — раньше проверка там молча пропускалась."""
+        realty = self._realty_instance()
+        photo_ids = [item for item in value if isinstance(item, int)]
+        if photo_ids:
+            existing = (
+                set(realty.realty_photos.values_list('id', flat=True))
+                if realty is not None
+                else set()
             )
-            existing_photo_ids = set(
-                realty_instance.realty_photos.values_list('id', flat=True)
-            )
+            foreign = next((i for i in photo_ids if i not in existing), None)
+            if foreign is not None:
+                raise serializers.ValidationError(
+                    PHOTO_NOT_OWN.format(photo_id=foreign)
+                )
 
-            for item in value:
-                if isinstance(item, int) and item not in existing_photo_ids:
-                    raise serializers.ValidationError(
-                        f'Photo with ID {item} does not belong to this realty.'
-                    )
+        if len(photo_ids) != len(set(photo_ids)):
+            raise serializers.ValidationError(PHOTO_REPEATED)
 
-        if len(value) != len(set(value)):
-            raise serializers.ValidationError(
-                'Duplicate photo IDs are not allowed in the upload list.'
-            )
-
-        num_photos = len(value)
-
-        if num_photos < constants.NUMBER_OF_PHOTOS_MIN:
+        if len(value) < constants.NUMBER_OF_PHOTOS_MIN:
             raise serializers.ValidationError(PHOTOS_REQUIRED)
-        if num_photos > constants.NUMBER_OF_PHOTOS_MAX:
+        if len(value) > constants.NUMBER_OF_PHOTOS_MAX:
             raise serializers.ValidationError(
-                f'The number of photos must be between '
-                f'{constants.NUMBER_OF_PHOTOS_MIN} and '
-                f'{constants.NUMBER_OF_PHOTOS_MAX}.'
+                PHOTOS_TOO_MANY.format(max=constants.NUMBER_OF_PHOTOS_MAX)
             )
 
         return value
@@ -881,7 +909,9 @@ class ShortRealtySerializer(serializers.ModelSerializer):
 
 
 class RealtyPublicSerializer(ShortRealtySerializer):
-    """Realty list serializer for anonymous users — минимальный набор полей."""
+    """Карточка в выдаче для анонима: без данных владельца и полного адреса.
+    Условия сделки (цена, комиссия, аренда) видны всем — по ним выбирают
+    объявление (ФТ-1.4.2)."""
 
     class Meta(ShortRealtySerializer.Meta):
         fields = (
@@ -903,5 +933,6 @@ class RealtyPublicSerializer(ShortRealtySerializer):
             'metro_color',
             'floors_number',
             'published_at',
+            'commission',
             'rent',
         )
