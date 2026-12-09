@@ -1,9 +1,13 @@
+from io import BytesIO
+
 from django.contrib.auth import password_validation
 from django.core.exceptions import ValidationError
+from django.core.files.base import ContentFile
 from django.core.validators import FileExtensionValidator
 from django.utils import timezone
 from djoser.serializers import UserCreateSerializer as BaseUserCreateSerializer
 from drf_spectacular.utils import OpenApiExample, extend_schema_serializer
+from PIL import Image, ImageOps
 from rest_framework import serializers
 from rest_framework.validators import UniqueValidator
 
@@ -65,10 +69,76 @@ def normalize_user_input(data):
     return data
 
 
+AVATAR_SIDE = 256
+AVATAR_WEBP_QUALITY = 85
+AVATAR_MAX_PIXELS = 16_000_000
+ORIENTATION_TAG = 0x0112
+AVATAR_TOO_MANY_PIXELS = (
+    'Слишком большое разрешение аватарки: не больше '
+    f'{AVATAR_MAX_PIXELS // 1_000_000} млн пикселей, например 4000×4000.'
+)
+
+
+REDUCIBLE_MODES = ('RGB', 'RGBA', 'L', 'LA')
+
+
+def avatar_to_webp(upload):
+    """Квадрат 256×256 в WebP, как хранится аватар по SRS.
+
+    Поворот берётся из EXIF: фото с телефона иначе ложится набок. Если
+    картинка не квадратная, лишнее срезается по краям, центр остаётся.
+
+    Память бережём: JPEG раскодируется сразу в уменьшенном виде (draft),
+    остальное сначала грубо уменьшается до ~512 px и только потом
+    переводится в нужный режим, без промежуточных полноразмерных копий."""
+    upload.seek(0)
+    try:
+        with Image.open(upload) as source:
+            source.draft('RGB', (AVATAR_SIDE * 2, AVATAR_SIDE * 2))
+            if source.width * source.height > AVATAR_MAX_PIXELS:
+                raise serializers.ValidationError(AVATAR_TOO_MANY_PIXELS)
+            transparent = 'A' in source.getbands() or 'transparency' in source.info
+            mode = 'RGBA' if transparent else 'RGB'
+
+            picture = source
+            if picture.mode not in REDUCIBLE_MODES:
+                picture = picture.convert(mode)
+            factor = min(picture.size) // (AVATAR_SIDE * 2)
+            if factor >= 2:
+                picture = picture.reduce(factor)
+            orientation = source.getexif().get(ORIENTATION_TAG)
+            if orientation:
+                picture.getexif()[ORIENTATION_TAG] = orientation
+                picture = ImageOps.exif_transpose(picture)
+            if picture.mode != mode:
+                picture = picture.convert(mode)
+            square = ImageOps.fit(
+                picture, (AVATAR_SIDE, AVATAR_SIDE), method=Image.Resampling.LANCZOS
+            )
+        buffer = BytesIO()
+        square.save(buffer, 'WEBP', quality=AVATAR_WEBP_QUALITY)
+    except serializers.ValidationError:
+        raise
+    except Exception as err:  # Pillow бросает на битых файлах очень разное
+        raise serializers.ValidationError(AVATAR_WRONG_FORMAT) from err
+    return ContentFile(buffer.getvalue(), name='avatar.webp')
+
+
+class AvatarField(serializers.ImageField):
+    """Картинка аватара: сначала все проверки исходного файла (формат, вес,
+    минимальное разрешение), потом приведение к WebP 256×256."""
+
+    def run_validation(self, data=serializers.empty):
+        value = super().run_validation(data)
+        if not value:
+            return value
+        return avatar_to_webp(value)
+
+
 class UserBaseSerializer(serializers.ModelSerializer):
     """Базовый сериализатор для профиля (retrieve, put, patch)."""
 
-    avatar = serializers.ImageField(
+    avatar = AvatarField(
         required=False,
         validators=[
             FileExtensionValidator(allowed_extensions=IMAGE_EXTENSIONS),
@@ -148,7 +218,7 @@ class UserProfileUpdateSerializer(serializers.ModelSerializer):
 
     first_name = PersonNameField(required=False, allow_blank=True)
     last_name = PersonNameField(required=False, allow_blank=True)
-    avatar = serializers.ImageField(
+    avatar = AvatarField(
         required=False,
         allow_null=True,
         validators=[
@@ -191,7 +261,7 @@ class CurrentUserSerializer(UserBaseSerializer):
 class UserAvatarSerializer(serializers.ModelSerializer):
     """Загрузка аватарки через отдельный эндпоинт /users/me/avatar/."""
 
-    avatar = serializers.ImageField(
+    avatar = AvatarField(
         required=True,
         allow_null=False,
         # invalid_image: без этого на текстовый файл приходит стандартное
@@ -405,6 +475,18 @@ class UserContactsSerializer(UserBaseSerializer):
 
 
 # ========== СМЕНА НОМЕРА ТЕЛЕФОНА ==========
+PHONE_SAME_AS_CURRENT = 'Новый номер совпадает с текущим.'
+
+
+def normalized_or_raw(phone_number):
+    """Номер в виде +7XXXXXXXXXX. Старые записи в базе бывают в другом виде
+    (89001234567), и без приведения тот же номер не узнавался бы."""
+    try:
+        return normalize_phone_number(phone_number)
+    except ValidationError:
+        return phone_number
+
+
 class ChangePhoneSerializer(serializers.Serializer):
     new_phone_number = serializers.CharField(
         max_length=32, validators=[validate_phone_number]
@@ -425,6 +507,8 @@ class ChangePhoneSerializer(serializers.Serializer):
 
     def validate_new_phone_number(self, value):
         user = self.context['request'].user
+        if value == normalized_or_raw(user.phone_number):
+            raise serializers.ValidationError(PHONE_SAME_AS_CURRENT)
         if User.objects.filter(phone_number=value).exclude(pk=user.pk).exists():
             raise serializers.ValidationError('Этот номер телефона уже используется.')
         return value

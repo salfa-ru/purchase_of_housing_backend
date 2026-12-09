@@ -1,3 +1,4 @@
+from django.db.models import Case, IntegerField, Q, Value, When
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import generics, status
 from rest_framework.exceptions import NotFound, ValidationError
@@ -105,11 +106,26 @@ def resolve_ordering(raw):
     return value
 
 
+# Снятые, архивные и удалённые объявления — в конце списка (ФТ-2Р-2.15):
+# 0 — опубликовано и видно в поиске, 1 — всё остальное.
+UNAVAILABLE_LAST = Case(
+    When(
+        Q(realty__realty_status_id=constants.STATUS_ACTIVE_ID)
+        & Q(realty__is_deleted=False)
+        & Q(realty__owner__is_deleted=False),
+        then=Value(0),
+    ),
+    default=Value(1),
+    output_field=IntegerField(),
+)
+
+
 FAVORITE_LIST_PARAMETERS = [
     OpenApiParameter(
         name='page',
-        description=f'Номер страницы (по {constants.FAVORITES_PAGESIZE_DEFAULT} '
-        'объявления на странице)',
+        description=f'Номер страницы, на странице '
+        f'{constants.FAVORITES_PAGESIZE_DEFAULT} объявлений. Размер можно '
+        'поменять параметром page_size.',
         required=False,
         type=int,
     ),
@@ -150,7 +166,12 @@ FAVORITE_LIST_SCHEMA = extend_schema(
     summary='Получение списка избранного пользователя',
     description='Возвращает страницу объявлений в избранном с количеством '
     'непросмотренных. '
-    'Поддерживает фильтрацию по trade_type, is_commercial, realty_type и ordering.',
+    'Поддерживает фильтрацию по trade_type, is_commercial, realty_type и ordering.\n\n'
+    'Сначала идут опубликованные объявления, за ними снятые с публикации, '
+    'на модерации, в архиве и удалённые. Внутри каждой из двух групп — '
+    'сортировка из ordering. Недоступное объявление остаётся в избранном, '
+    'пока пользователь сам его не уберёт; отличить его можно по '
+    'realty_status_full и is_deleted.',
     parameters=FAVORITE_LIST_PARAMETERS,
 )
 
@@ -232,7 +253,9 @@ class FavoriteListCreateView(generics.ListCreateAPIView):
                 realty__realty_type__type__in=resolve_realty_types(realty_type)
             )
 
-        return queryset.order_by(resolve_ordering(params.get('ordering', '-added_at')))
+        return queryset.annotate(unavailable=UNAVAILABLE_LAST).order_by(
+            'unavailable', resolve_ordering(params.get('ordering', '-added_at')), '-id'
+        )
 
     def list(self, request, *args, **kwargs):
         """

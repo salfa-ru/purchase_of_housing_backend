@@ -3,6 +3,7 @@
 находит и чинит записи, которые через API появиться не могли."""
 
 import base64
+import os
 from io import BytesIO, StringIO
 from unittest.mock import patch
 
@@ -18,6 +19,7 @@ from realty.models import Realty
 from realty.serializers.serializers_realty import (
     PHOTO_NOT_OWN,
     PHOTO_REPEATED,
+    PHOTO_TOO_LARGE,
     PHOTO_UNREADABLE,
     PHOTO_WRONG_FORMAT,
     PHOTO_WRONG_ITEM,
@@ -601,6 +603,28 @@ class PhotoErrorsTest(TemporaryMediaMixin, TestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertTrue(self.sale.realty_photos.get().image.name.endswith('.jpg'))
+
+    def test_photo_over_size_limit_is_rejected(self):
+        """Фото больше лимита — 400 с понятным текстом, объявление не меняется"""
+        noise = Image.frombytes('RGB', (700, 600), os.urandom(700 * 600 * 3))
+        buffer = BytesIO()
+        noise.save(buffer, 'PNG')
+        self.assertGreater(len(buffer.getvalue()), 1024 * 1024)
+
+        with patch('config.constants.MAX_PHOTO_SIZE', 1024 * 1024):
+            response = self.patch_sale([base64_photo(buffer.getvalue())])
+
+        self.assert_photo_error(response, PHOTO_TOO_LARGE.format(max=1))
+        self.assertFalse(self.sale.realty_photos.exists())
+
+    def test_photo_exactly_at_size_limit_is_accepted(self):
+        """Фото ровно по лимиту проходит"""
+        raw = picture_bytes('PNG')
+
+        with patch('config.constants.MAX_PHOTO_SIZE', len(raw)):
+            response = self.patch_sale([base64_photo(raw)])
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
     def test_base64_with_line_breaks_is_accepted(self):
         """Переносы строк внутри base64 не мешают"""

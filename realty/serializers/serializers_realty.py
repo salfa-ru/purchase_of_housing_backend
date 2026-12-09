@@ -36,6 +36,7 @@ PHOTO_FORMATS = {'JPEG': 'jpg', 'MPO': 'jpg', 'PNG': 'png', 'WEBP': 'webp'}
 PHOTO_WRONG_FORMAT = 'Фото должно быть картинкой в формате JPG, PNG или WEBP.'
 PHOTO_NOT_OWN = 'Фото с id {photo_id} не относится к этому объявлению.'
 PHOTO_REPEATED = 'Одно и то же фото указано дважды.'
+PHOTO_TOO_LARGE = 'Фото больше {max} МБ. Уменьшите его и загрузите снова.'
 PHOTOS_TOO_MANY = 'Можно загрузить не больше {max} фото.'
 
 
@@ -46,7 +47,8 @@ def decode_photo(data):
     выкидывались, и пустая строка или мусор сохранялись как пустой файл,
     проходя обязательность фото. Внутри должна быть настоящая картинка:
     формат определяется по содержимому, а не по заголовку строки, и от него
-    же берётся расширение файла."""
+    же берётся расширение файла. Размер считается по самому файлу, а не по
+    base64-строке: она на треть длиннее."""
     try:
         _header, encoded = data.split(';base64,')
         raw = base64.b64decode(''.join(encoded.split()), validate=True)
@@ -54,6 +56,10 @@ def decode_photo(data):
         raise serializers.ValidationError(PHOTO_UNREADABLE) from err
     if not raw:
         raise serializers.ValidationError(PHOTO_UNREADABLE)
+    if len(raw) > constants.MAX_PHOTO_SIZE:
+        raise serializers.ValidationError(
+            PHOTO_TOO_LARGE.format(max=constants.MAX_PHOTO_SIZE // (1024 * 1024))
+        )
 
     try:
         with Image.open(BytesIO(raw)) as picture:
@@ -324,7 +330,8 @@ class RealtyCreateSerializer(serializers.ModelSerializer):
         required=False,
         write_only=True,
         help_text='Фото объявления, от 1 до 5. Новое фото — строка '
-        '«data:image/jpeg;base64,…», уже загруженное — его id. При правке список '
+        '«data:image/jpeg;base64,…» (JPG, PNG или WEBP, до 10 МБ), уже '
+        'загруженное — его id. При правке список '
         'заменяет фото целиком: фото, которых нет в списке, удаляются, порядок '
         'в списке — порядок показа. id можно указывать только у фото этого же '
         'объявления.',
