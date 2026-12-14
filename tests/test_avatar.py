@@ -10,7 +10,8 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from config.constants import MAX_AVATAR_SIZE
-from tests.factories import create_user
+from tests.factories import TemporaryMediaMixin, create_user
+from users.serializers import AVATAR_TOO_MANY_PIXELS
 from users.validators import (
     AVATAR_SINGLE_FILE,
     AVATAR_TOO_LARGE,
@@ -18,6 +19,7 @@ from users.validators import (
 )
 
 AVATAR_URL = '/api/users/me/avatar/'
+PROFILE_URL = '/api/users/profile/'
 
 
 def make_heavy_image(name='big.png'):
@@ -133,3 +135,113 @@ class AvatarDeleteTest(TestCase):
         response = self.client.delete(AVATAR_URL)
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class AvatarWebpTest(TemporaryMediaMixin, TestCase):
+    """Аватар хранится квадратом 256×256 в WebP, откуда бы ни пришёл."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.user = create_user('avatarwebp')
+        self.client.force_authenticate(self.user)
+
+    def stored_avatar(self):
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.avatar.name.endswith('.webp'), self.user.avatar.name)
+        self.user.avatar.open('rb')
+        try:
+            with Image.open(self.user.avatar) as picture:
+                picture.load()
+                return picture
+        finally:
+            self.user.avatar.close()
+
+    def test_wide_jpg_becomes_webp_square(self):
+        """Широкий JPG обрезается по центру до квадрата 256×256 в WebP"""
+        buffer = io.BytesIO()
+        wide = Image.new('RGB', (600, 200), color='red')
+        wide.paste(Image.new('RGB', (200, 200), color='blue'), (200, 0))
+        wide.save(buffer, 'JPEG')
+        upload = SimpleUploadedFile('wide.jpg', buffer.getvalue(), 'image/jpeg')
+
+        response = self.client.patch(AVATAR_URL, {'avatar': upload}, format='multipart')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        picture = self.stored_avatar()
+        self.assertEqual(picture.format, 'WEBP')
+        self.assertEqual(picture.size, (256, 256))
+        red, green, blue = picture.convert('RGB').getpixel((128, 128))
+        self.assertGreater(blue, red)  # в квадрат попал центр, а не левый край
+
+    def test_small_avatar_is_scaled_up(self):
+        """Минимальные 100×100 растягиваются до 256×256"""
+        response = self.client.patch(
+            AVATAR_URL, {'avatar': make_image(size=(100, 100))}, format='multipart'
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(self.stored_avatar().size, (256, 256))
+
+    def test_transparent_png_keeps_transparency(self):
+        """Прозрачный фон PNG не превращается в чёрный"""
+        buffer = io.BytesIO()
+        Image.new('RGBA', (300, 300), (0, 0, 0, 0)).save(buffer, 'PNG')
+        upload = SimpleUploadedFile('clear.png', buffer.getvalue(), 'image/png')
+
+        response = self.client.patch(AVATAR_URL, {'avatar': upload}, format='multipart')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(self.stored_avatar().convert('RGBA').getpixel((10, 10))[3], 0)
+
+    def test_rotated_phone_photo_is_upright(self):
+        """Поворот из EXIF применяется: фото с телефона не ложится набок"""
+        buffer = io.BytesIO()
+        tall = Image.new('RGB', (200, 400), color='red')
+        tall.paste(Image.new('RGB', (200, 200), color='blue'), (0, 0))
+        exif = Image.Exif()
+        exif[0x0112] = 6  # снято повёрнутым на 90°, показывать по часовой
+        tall.save(buffer, 'JPEG', exif=exif)
+        upload = SimpleUploadedFile('phone.jpg', buffer.getvalue(), 'image/jpeg')
+
+        response = self.client.patch(AVATAR_URL, {'avatar': upload}, format='multipart')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        picture = self.stored_avatar().convert('RGB')
+        # после поворота синяя половина справа, красная слева
+        self.assertGreater(picture.getpixel((240, 128))[2], 200)
+        self.assertGreater(picture.getpixel((15, 128))[0], 200)
+
+    def test_profile_upload_is_converted_too(self):
+        """Аватар через профиль тоже сохраняется в WebP 256×256"""
+        response = self.client.patch(
+            PROFILE_URL, {'avatar': make_image(size=(300, 400))}, format='multipart'
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(self.stored_avatar().size, (256, 256))
+
+    def test_huge_resolution_in_small_file_is_rejected(self):
+        """Маленький файл с огромной картинкой не раскодируется — 400"""
+        buffer = io.BytesIO()
+        Image.new('RGB', (6000, 6000), color='green').save(buffer, 'PNG')
+        upload = SimpleUploadedFile('huge.png', buffer.getvalue(), 'image/png')
+        self.assertLess(upload.size, MAX_AVATAR_SIZE)
+
+        response = self.client.patch(AVATAR_URL, {'avatar': upload}, format='multipart')
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data['avatar'], [AVATAR_TOO_MANY_PIXELS])
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.avatar)
+
+    def test_big_phone_jpeg_is_accepted(self):
+        """Большое JPEG-фото проходит: оно раскодируется в уменьшенном виде"""
+        buffer = io.BytesIO()
+        Image.new('RGB', (8000, 6000), color='green').save(buffer, 'JPEG')
+        upload = SimpleUploadedFile('phone.jpg', buffer.getvalue(), 'image/jpeg')
+        self.assertLess(upload.size, MAX_AVATAR_SIZE)
+
+        response = self.client.patch(AVATAR_URL, {'avatar': upload}, format='multipart')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(self.stored_avatar().size, (256, 256))

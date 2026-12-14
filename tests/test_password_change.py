@@ -5,6 +5,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from tests.factories import create_user
+from users.serializers import PHONE_SAME_AS_CURRENT
 
 SET_PASSWORD_URL = '/api/users/me/set-password/'
 CHANGE_PHONE_URL = '/api/users/change-phone/'
@@ -100,6 +101,20 @@ class SetPasswordTest(TestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('new_password', response.data)
 
+    def test_same_phone_stored_in_old_format_is_rejected(self):
+        """Номер в базе записан по-старому (8…), прислали его же как +7… → 400"""
+        type(self.user).objects.filter(pk=self.user.pk).update(
+            phone_number='89001112233'
+        )
+        self.user.refresh_from_db()
+
+        response = self.client.post(
+            CHANGE_PHONE_URL, {'new_phone_number': '+79001112233'}, format='json'
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data['new_phone_number'], [PHONE_SAME_AS_CURRENT])
+
     def test_anonymous_is_rejected(self):
         """Без авторизации → 401"""
         anonymous = APIClient()
@@ -137,6 +152,22 @@ class ChangePhoneTest(TestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('new_phone_number', response.data)
+
+    def test_same_phone_is_rejected(self):
+        """Тот же номер, что уже стоит, даже в другой записи → 400"""
+        digits = self.user.phone_number[2:]
+        formatted = f'+7 ({digits[:3]}) {digits[3:6]}-{digits[6:8]}-{digits[8:]}'
+
+        for number in (self.user.phone_number, formatted):
+            with self.subTest(number=number):
+                response = self.client.post(
+                    CHANGE_PHONE_URL, {'new_phone_number': number}, format='json'
+                )
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(
+                    response.data['new_phone_number'], [PHONE_SAME_AS_CURRENT]
+                )
 
     def test_anonymous_is_rejected(self):
         """Без авторизации → 401"""

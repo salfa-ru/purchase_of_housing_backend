@@ -415,6 +415,8 @@ class UserProfileRetrieveUpdateAPIView(generics.RetrieveUpdateAPIView):
         f'Допустимые форматы: {", ".join(AVATAR_EXTENSIONS)}. '
         f'Максимальный размер: {MAX_AVATAR_SIZE // (1024 * 1024)} МБ. '
         f'Минимальное разрешение: {MIN_AVATAR_WIDTH}x{MIN_AVATAR_HEIGHT} px. '
+        'Сервер обрезает картинку до квадрата по центру и хранит её в WebP '
+        '256×256, поэтому avatar в ответе всегда ссылка на .webp. '
         'Прежняя аватарка удаляется автоматически.',
         request={'multipart/form-data': UserAvatarSerializer},
         responses={
@@ -509,7 +511,9 @@ class UserNewMsgsRetrieveAPIView(generics.RetrieveAPIView):
     request=ChangePhoneSerializer,
     responses={
         200: OpenApiResponse(description='Номер телефона успешно изменён'),
-        400: OpenApiResponse(description='Ошибка валидации или номер уже занят'),
+        400: OpenApiResponse(
+            description='Неверный формат, номер совпадает с текущим или уже занят'
+        ),
         401: OpenApiResponse(description='Пользователь не авторизован'),
     },
 )

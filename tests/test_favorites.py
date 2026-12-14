@@ -6,7 +6,7 @@ from rest_framework.test import APIClient
 from config import constants
 from favorites.models import Favorite
 from realty.models import Realty
-from realty_values.models import RealtyType
+from realty_values.models import RealtyAdvStatus, RealtyType
 from tests.factories import create_realty, create_user
 
 User = get_user_model()
@@ -57,8 +57,8 @@ class FavoriteCreateViewTest(TestCase):
 class FavoritePaginationTest(TestCase):
     """Пагинация списка избранного."""
 
-    TOTAL = 9
     PAGE_SIZE = constants.FAVORITES_PAGESIZE_DEFAULT
+    TOTAL = 2 * PAGE_SIZE + 1  # три страницы, на последней одна запись
 
     def setUp(self):
         self.client = APIClient()
@@ -250,3 +250,47 @@ class FavoriteCommercialAliasTest(TestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data['results']), 3)
+
+
+class FavoriteUnavailableLastTest(TestCase):
+    """Снятые, архивные и удалённые объявления — в конце избранного."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.user = create_user('unavailablelast')
+        self.client.force_authenticate(user=self.user)
+
+        published, _ = RealtyAdvStatus.objects.get_or_create(
+            id=constants.STATUS_ACTIVE_ID, defaults={'status': 'Опубликовано'}
+        )
+        archived_status, _ = RealtyAdvStatus.objects.get_or_create(
+            id=constants.STATUS_ARCHIVED_ID, defaults={'status': 'В архиве'}
+        )
+        # Порядок добавления: недоступные добавлены позже активных, поэтому
+        # без группировки они оказались бы наверху при -added_at
+        self.active_old = create_realty(self.user, realty_status=published)
+        self.active_new = create_realty(self.user, realty_status=published)
+        self.archived = create_realty(self.user, realty_status=archived_status)
+        self.deleted = create_realty(self.user, realty_status=published)
+        Realty.objects.filter(id=self.deleted.id).update(is_deleted=True)
+        for realty in (self.active_old, self.active_new, self.archived, self.deleted):
+            Favorite.objects.create(user=self.user, realty=realty)
+
+    def ids(self, query=''):
+        response = self.client.get(f'/api/favorites/{query}')
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        return [item['realty']['id'] for item in response.data['results']]
+
+    def test_newest_first_keeps_unavailable_last(self):
+        """По умолчанию: сначала новые среди активных, потом новые среди снятых"""
+        self.assertEqual(
+            self.ids(),
+            [self.active_new.id, self.active_old.id, self.deleted.id, self.archived.id],
+        )
+
+    def test_oldest_first_keeps_unavailable_last(self):
+        """ordering=added_at тоже не поднимает снятые наверх"""
+        self.assertEqual(
+            self.ids('?ordering=added_at'),
+            [self.active_old.id, self.active_new.id, self.archived.id, self.deleted.id],
+        )
