@@ -1,19 +1,59 @@
 import os
+from datetime import timedelta
 
 from dotenv import load_dotenv
 
 load_dotenv()
 
-
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
+DATA_DIR = os.path.join(BASE_DIR, 'data')
+os.makedirs(DATA_DIR, exist_ok=True)
 
 SECRET_KEY = os.getenv('SECRET_KEY', 'default_key')
 
-DEBUG = os.getenv('DEBUG', 'False') == 'True'
+DEBUG = os.getenv('DEBUG', 'False').lower() == 'true'
 
-ALLOWED_HOSTS = [os.getenv('HOST_IP'), 'localhost']
+# Документация API (Swagger/Redoc/schema): открыта всем на не-проде, на проде —
+# только админам. Прод и тест крутятся на одном коде с DEBUG=False, поэтому
+# значение берётся из окружения, а DEBUG остаётся лишь запасным вариантом.
+DOCS_PUBLIC = os.getenv('DOCS_PUBLIC', str(DEBUG)).lower() == 'true'
 
+ALLOWED_HOSTS = [
+    'localhost',
+    '127.0.0.1',
+    'api.test.estate.ktsf.ru',
+    'api.prod.estate.ktsf.ru',
+    '194.87.140.150',
+]
+
+extra_hosts = os.getenv('EXTRA_ALLOWED_HOSTS')
+
+if extra_hosts:
+    ALLOWED_HOSTS += [host.strip() for host in extra_hosts.split(',')]
+
+RENDER_HOSTNAME = os.getenv('RENDER_EXTERNAL_HOSTNAME')
+
+if RENDER_HOSTNAME:
+    ALLOWED_HOSTS.append(RENDER_HOSTNAME)
+
+CSRF_TRUSTED_ORIGINS = [
+    'https://localhost',
+    'https://127.0.0.1',
+    'http://localhost:5173',
+    'https://localhost:5173',
+    'http://127.0.0.1:5173',
+    'https://127.0.0.1:5173',
+    'https://api.test.estate.ktsf.ru',
+    'https://api.prod.estate.ktsf.ru',
+]
+
+extra_trusted_origins = os.getenv('EXTRA_CSRF_TRUSTED_ORIGINS')
+
+if extra_trusted_origins:
+    CSRF_TRUSTED_ORIGINS += [host.strip() for host in extra_trusted_origins.split(',')]
+
+if RENDER_HOSTNAME:
+    CSRF_TRUSTED_ORIGINS.append(f'https://{RENDER_HOSTNAME}')
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -22,9 +62,15 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'drf_spectacular',
+    'django_filters',
     'rest_framework',
+    'rest_framework_simplejwt',
+    'rest_framework_simplejwt.token_blacklist',
+    'django_q',
+    'corsheaders',
     'complaints.apps.ComplaintsConfig',
-    'messaging.apps.MessagingConfig',
+    'chats.apps.ChatsConfig',
     'notifications.apps.NotificationsConfig',
     'questions.apps.QuestionsConfig',
     'realty.apps.RealtyConfig',
@@ -34,14 +80,19 @@ INSTALLED_APPS = [
     'realty_specificities.apps.RealtySpecificitiesConfig',
     'realty_values.apps.RealtyValuesConfig',
     'users.apps.UsersConfig',
+    'djoser',
+    'favorites',
+    'comparison',
 ]
 
 MIDDLEWARE = [
+    'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
+    'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
-    'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
@@ -66,12 +117,16 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'config.wsgi.application'
 
+# ========== ПУШ-УВЕДОМЛЕНИЯ (FCM) ==========
+FIREBASE_ENABLED = os.getenv('FIREBASE_ENABLED', 'False').lower() == 'true'
 
-if DEBUG:
+USE_SQLITE = os.getenv('USE_SQLITE', 'False').lower() in ('true', '1', 'yes')
+
+if USE_SQLITE:
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.sqlite3',
-            'NAME': os.path.join(BASE_DIR, 'db.sqlite3'),
+            'NAME': os.path.join(DATA_DIR, 'db.sqlite3'),
         }
     }
 else:
@@ -82,7 +137,10 @@ else:
             'USER': os.getenv('POSTGRES_USER', 'django'),
             'PASSWORD': os.getenv('POSTGRES_PASSWORD', ''),
             'HOST': os.getenv('DB_HOST', ''),
-            'PORT': os.getenv('DB_PORT', 5432)
+            'PORT': os.getenv('DB_PORT', 5432),
+            'CONN_MAX_AGE': int(os.getenv('DB_CONN_MAX_AGE', '60')),
+            'CONN_HEALTH_CHECKS': True,
+            'OPTIONS': {'sslmode': os.getenv('DB_SSLMODE', 'prefer')},
         }
     }
 
@@ -90,28 +148,21 @@ AUTH_USER_MODEL = 'users.User'
 
 AUTH_PASSWORD_VALIDATORS = [
     {
-        'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',
-    },
-    {
-        'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',
+        'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',  # noqa: E501
     },
     {
         'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator',
     },
     {
-        'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator',
+        'NAME': 'users.validators.PasswordComplexityValidator',
     },
 ]
 
-
 LANGUAGE_CODE = 'ru-ru'
-
 TIME_ZONE = 'Europe/Moscow'
 
 USE_I18N = True
-
 USE_TZ = True
-
 
 STATIC_URL = '/static/'
 STATIC_ROOT = os.path.join(BASE_DIR, 'static')
@@ -119,5 +170,222 @@ STATIC_ROOT = os.path.join(BASE_DIR, 'static')
 MEDIA_URL = '/media/'
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 
+STORAGES = {
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedStaticFilesStorage'},
+}
+
+
+def getenv_stripped(name, default=None):
+    """Значение переменной окружения без крайних пробелов.
+    Доступы к хранилищу вставляются в дашборд Render руками, и случайный
+    пробел в конце адреса уходит прямо в URL запроса (`.../s3%20/media/...`),
+    из-за чего загрузка файла падает с невнятным 404.
+    """
+    value = os.getenv(name, default)
+    return value.strip() if isinstance(value, str) else value
+
+
+FIREBASE_CREDENTIALS_PATH = getenv_stripped('FIREBASE_CREDENTIALS_PATH')
+
+SUPABASE_BUCKET = getenv_stripped('SUPABASE_BUCKET')
+
+if SUPABASE_BUCKET:
+    STORAGES['default'] = {
+        'BACKEND': 'storages.backends.s3.S3Storage',
+        'OPTIONS': {
+            'bucket_name': SUPABASE_BUCKET,
+            'endpoint_url': getenv_stripped('SUPABASE_S3_ENDPOINT'),
+            'access_key': getenv_stripped('SUPABASE_S3_ACCESS_KEY'),
+            'secret_key': getenv_stripped('SUPABASE_S3_SECRET_KEY'),
+            'region_name': getenv_stripped('SUPABASE_S3_REGION'),
+            'addressing_style': 'path',
+            'querystring_auth': False,
+            'file_overwrite': False,
+            'custom_domain': getenv_stripped('SUPABASE_PUBLIC_DOMAIN'),
+        },
+    }
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+
+REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': [
+        'users.authentication.CookieJWTAuthentication',
+    ],
+    'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
+    'EXCEPTION_HANDLER': 'config.exceptions.db_error_exception_handler',
+}
+
+SPECTACULAR_SETTINGS = {
+    'TITLE': 'Недвижимость',
+    'DESCRIPTION': 'Документация для приложения purchase_of_housing_backend',
+    'VERSION': '1.0.1',
+    'SERVE_INCLUDE_SCHEMA': False,
+    'COMPONENT_SPLIT_REQUEST': True,
+    'SERVE_AUTHENTICATION': [
+        'rest_framework.authentication.SessionAuthentication',
+        'rest_framework_simplejwt.authentication.JWTAuthentication',
+    ],
+    'SERVE_PERMISSIONS': (
+        ['rest_framework.permissions.AllowAny']
+        if DOCS_PUBLIC
+        else ['rest_framework.permissions.IsAdminUser']
+    ),
+    'SWAGGER_UI_SETTINGS': {
+        'defaultModelsExpandDepth': 0,
+        'filter': True,
+        'persistAuthorization': True,
+        'displayRequestDuration': True,
+        'docExpansion': 'none',
+    },
+    'SWAGGER_UI_OAUTH2': {
+        'clientId': 'client',
+        'clientSecret': 'secret',
+        'realm': '',
+        'appName': 'A-Недвижимость',
+        'scopeSeparator': ' ',
+        'additionalQueryStringParams': {},
+    },
+}
+
+Q_CLUSTER = {
+    'name': 'DjangoORM',
+    'orm': 'default',
+    'workers': int(os.getenv('Q_CLUSTER_WORKERS', '2')),
+    'retry': 360,
+    'timeout': 60,
+    'queue_limit': 50,
+    'bulk': 10,
+    'catch_up': False,
+    'poll': 1,
+}
+
+CORS_ALLOWED_ORIGINS = [
+    'http://localhost:5173',
+    'https://localhost:5173',
+    'http://127.0.0.1:5173',
+    'https://estate.ktsf.ru',
+    'https://front.test.estate.ktsf.ru',
+    'https://house-react-ten.vercel.app',
+    'https://house-react-pearl.vercel.app',
+]
+
+extra_cors_origins = os.getenv('EXTRA_CORS_ALLOWED_ORIGINS')
+
+if extra_cors_origins:
+    CORS_ALLOWED_ORIGINS += [origin.strip() for origin in extra_cors_origins.split(',')]
+
+
+CORS_ALLOW_METHODS = [
+    'DELETE',
+    'GET',
+    'OPTIONS',
+    'PATCH',
+    'POST',
+    'PUT',
+]
+
+CORS_ALLOW_HEADERS = [
+    'accept',
+    'accept-encoding',
+    'authorization',
+    'content-type',
+    'dnt',
+    'origin',
+    'user-agent',
+    'x-csrftoken',
+    'x-requested-with',
+]
+
+CORS_ALLOW_CREDENTIALS = True
+
+# Локальный фронт может крутиться на любом порту (Vite, CRA, Next и т.д.),
+# поэтому localhost и 127.0.0.1 пускаем целиком, а не по одному адресу.
+CORS_ALLOWED_ORIGIN_REGEXES = [
+    r'^https?://(localhost|127\.0\.0\.1)(:\d+)?$',
+]
+
+# ========== DJOSER ==========
+DJOSER = {
+    'USER_CREATE_PASSWORD_RETYPE': True,
+    'USER_EMAIL_REQUIRED': True,
+    'SEND_ACTIVATION_EMAIL': False,
+    'SET_PASSWORD_RETYPE': True,
+    'PASSWORD_RESET_CONFIRM_RETYPE': True,
+    'USERNAME_RESET_CONFIRM_RETYPE': True,
+    'PASSWORD_RESET_CONFIRM_URL': 'api/password-reset/{uid}/{token}/',
+    'PASSWORD_RESET_SHOW_EMAIL_NOT_FOUND': True,
+    'SERIALIZERS': {
+        'user_create': 'users.serializers.UserCreateSerializer',
+        'user': 'users.serializers.UserCreateSerializer',
+        'current_user': 'users.serializers.CurrentUserSerializer',
+    },
+}
+
+LOGIN_URL = 'api/auth/token-auth/'
+
+SIMPLE_JWT = {
+    'ROTATE_REFRESH_TOKENS': True,
+    'BLACKLIST_AFTER_ROTATION': True,
+    'ACCESS_TOKEN_LIFETIME': timedelta(
+        minutes=int(
+            os.getenv('JWT_ACCESS_TOKEN_LIFETIME_MINUTES', '60' if DEBUG else '30')
+        )
+    ),
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=1),
+    'AUTH_HEADER_TYPES': ('Bearer',),
+    'JTI_CLAIM': 'jti',
+    'REFRESH_COOKIE': 'refresh_token',
+    'AUTH_COOKIE': 'access_token',
+    'AUTH_COOKIE_SECURE': not DEBUG,
+    'AUTH_COOKIE_HTTP_ONLY': True,
+    'AUTH_COOKIE_SAMESITE': 'None' if not DEBUG else 'Lax',
+    'AUTH_COOKIE_PATH': '/',
+}
+
+# ========== EMAIL НАСТРОЙКИ (для сброса пароля) ==========
+EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
+
+# ========== НАСТРОЙКИ ДЛЯ HTTPS (через nginx) ==========
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
+USE_X_FORWARDED_HOST = True
+USE_X_FORWARDED_PORT = True
+
+# ========== ЛОГИРОВАНИЕ ==========
+# На Render логи — это stdout контейнера. В конфигурации Django по умолчанию
+# консольный обработчик включается только при DEBUG=True, а необработанные
+# ошибки при DEBUG=False уходят в mail_admins — то есть при пустом ADMINS
+# никуда. Из-за этого 500-е приходили без единой строки в логах.
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {
+        'verbose': {
+            'format': '{asctime} {levelname} {name} {message}',
+            'style': '{',
+        },
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'formatter': 'verbose',
+        },
+    },
+    'loggers': {
+        'django': {
+            'handlers': ['console'],
+            'level': os.getenv('DJANGO_LOG_LEVEL', 'INFO'),
+        },
+        'django.request': {
+            'handlers': ['console'],
+            'level': 'ERROR',
+            'propagate': False,
+        },
+        'notifications': {
+            'handlers': ['console'],
+            'level': os.getenv('DJANGO_LOG_LEVEL', 'INFO'),
+        },
+    },
+}

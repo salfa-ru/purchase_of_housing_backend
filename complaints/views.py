@@ -1,3 +1,22 @@
-from django.shortcuts import render
+from drf_spectacular.utils import extend_schema
+from rest_framework import generics
+from rest_framework.permissions import IsAuthenticated
 
-# Create your views here.
+from complaints.serializers import ComplaintsSerializer
+
+
+@extend_schema(
+    tags=['Жалобы'],
+    summary='Создание жалобы (передается в т.ч. id объявления, к которому жалоба '
+    'и в поле description вводится текст жалобы)',
+)
+class ComplaintsCreateAPIView(generics.CreateAPIView):
+    """Создание жалобы."""
+
+    serializer_class = ComplaintsSerializer
+    permission_classes = [IsAuthenticated]
+
+    def perform_create(self, serializer):
+        owner = self.request.user
+
+        serializer.save(owner=owner)

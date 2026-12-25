@@ -1,0 +1,598 @@
+[
+  {
+    "model": "users.user",
+    "pk": 2,
+    "fields": {
+      "password": "pbkdf2_sha256$600000$wkWkYAndrbcWyKnye7qgLr$evavuOc2ZEgjdBsEMVV/2oKAfB7GnKNYP8+twwXI3oM=",
+      "last_login": null,
+      "is_superuser": false,
+      "username": "Иван",
+      "is_staff": false,
+      "is_active": true,
+      "date_joined": "2024-08-20T20:36:45Z",
+      "first_name": "Иван",
+      "last_name": "Иванов",
+      "email": "ivan@example.com",
+      "uuid_esa": null,
+      "avatar": "",
+      "user_type": 1,
+      "phone_number": "ivan_phone",
+      "updated_at": null,
+      "groups": [],
+      "user_permissions": []
+    }
+  },
+  {
+    "model": "users.user",
+    "pk": 3,
+    "fields": {
+      "password": "pbkdf2_sha256$600000$F6tguOlR5WVCKTgwLFw6zG$d7/EFaKWQ4lPI4klIaL8jOtqSDsejK/BZthH06393jo=",
+      "last_login": null,
+      "is_superuser": false,
+      "username": "Петр",
+      "is_staff": false,
+      "is_active": true,
+      "date_joined": "2024-08-20T20:38:04Z",
+      "first_name": "Петр",
+      "last_name": "Петров",
+      "email": "petr@example.com",
+      "uuid_esa": null,
+      "avatar": "",
+      "user_type": 1,
+      "phone_number": "petr_phone",
+      "updated_at": null,
+      "groups": [],
+      "user_permissions": []
+    }
+  },
+  {
+    "model": "users.user",
+    "pk": 4,
+    "fields": {
+      "password": "pbkdf2_sha256$600000$hSXquKNLnTyiXda2KoQP2H$en/quGm14MpIhulNN5lNab+E/l3XnvDx2IEd3GbuBhs=",
+      "last_login": null,
+      "is_superuser": true,
+      "username": "admin",
+      "is_staff": true,
+      "is_active": true,
+      "date_joined": "2024-08-21T08:14:13.819Z",
+      "first_name": "admin",
+      "last_name": "admin",
+      "email": "admin@email.com",
+      "uuid_esa": null,
+      "avatar": "",
+      "user_type": 1,
+      "phone_number": "admin_phone",
+      "updated_at": null,
+      "groups": [],
+      "user_permissions": []
+    }
+  },
+  {
+    "model": "realty_specificities.aboutbuilding",
+    "pk": 1,
+    "fields": {
+      "year_built": 1971,
+      "type": 1
+    }
+  },
+  {
+    "model": "realty_specificities.aboutbuilding",
+    "pk": 2,
+    "fields": {
+      "year_built": 2004,
+      "type": 5
+    }
+  },
+  {
+    "model": "realty_specificities.aboutbuilding",
+    "pk": 3,
+    "fields": {
+      "year_built": 1990,
+      "type": 3
+    }
+  },
+  {
+    "model": "realty_specificities.aboutapartment",
+    "pk": 1,
+    "fields": {
+      "number_of_rooms": 1,
+      "area": 34.0,
+      "loggia": true,
+      "balcony": false,
+      "elevator": true,
+      "floor": 3,
+      "floors_number": 17
+    }
+  },
+  {
+    "model": "realty_specificities.aboutapartment",
+    "pk": 2,
+    "fields": {
+      "number_of_rooms": 2,
+      "area": 60.0,
+      "loggia": false,
+      "balcony": true,
+      "elevator": false,
+      "floor": 5,
+      "floors_number": 5
+    }
+  },
+  {
+    "model": "realty_specificities.aboutapartment",
+    "pk": 3,
+    "fields": {
+      "number_of_rooms": 5,
+      "area": 42.5,
+      "loggia": false,
+      "balcony": false,
+      "elevator": true,
+      "floor": 1,
+      "floors_number": 23
+    }
+  },
+  {
+    "model": "realty_specificities.commoncharacteristics",
+    "pk": 1,
+    "fields": {
+      "repair_type": 2,
+      "furniture": true,
+      "bathroom": 1,
+      "courtyard_view": true,
+      "street_view": false
+    }
+  },
+  {
+    "model": "realty_specificities.commoncharacteristics",
+    "pk": 2,
+    "fields": {
+      "repair_type": 3,
+      "furniture": true,
+      "bathroom": 1,
+      "courtyard_view": true,
+      "street_view": true
+    }
+  },
+  {
+    "model": "realty_specificities.commoncharacteristics",
+    "pk": 3,
+    "fields": {
+      "repair_type": 1,
+      "furniture": false,
+      "bathroom": null,
+      "courtyard_view": false,
+      "street_view": false
+    }
+  },
+  {
+    "model": "realty_specificities.commoncharacteristics",
+    "pk": 4,
+    "fields": {
+      "repair_type": null,
+      "furniture": false,
+      "bathroom": 2,
+      "courtyard_view": false,
+      "street_view": false
+    }
+  },
+  {
+    "model": "realty_specificities.commoncharacteristics",
+    "pk": 5,
+    "fields": {
+      "repair_type": null,
+      "furniture": true,
+      "bathroom": null,
+      "courtyard_view": false,
+      "street_view": false
+    }
+  },
+  {
+    "model": "realty_specificities.rentalfeatures",
+    "pk": 1,
+    "fields": {
+      "fridge": true,
+      "internet": true,
+      "conditioner": true,
+      "tv": true,
+      "dishwasher": true,
+      "washing_machine": true,
+      "garbage_chute": true,
+      "kids_allowed": true,
+      "animals_allowed": true
+    }
+  },
+  {
+    "model": "realty_specificities.rentalfeatures",
+    "pk": 2,
+    "fields": {
+      "fridge": true,
+      "internet": false,
+      "conditioner": false,
+      "tv": false,
+      "dishwasher": false,
+      "washing_machine": false,
+      "garbage_chute": true,
+      "kids_allowed": false,
+      "animals_allowed": false
+    }
+  },
+  {
+    "model": "realty_specificities.rentalfeatures",
+    "pk": 3,
+    "fields": {
+      "fridge": false,
+      "internet": false,
+      "conditioner": false,
+      "tv": false,
+      "dishwasher": false,
+      "washing_machine": false,
+      "garbage_chute": false,
+      "kids_allowed": true,
+      "animals_allowed": true
+    }
+  },
+  {
+    "model": "realty_specificities.leasepayments",
+    "pk": 1,
+    "fields": {
+      "counters_payment": 2,
+      "communal_payment": 2,
+      "deposit": null
+    }
+  },
+  {
+    "model": "realty_specificities.leasepayments",
+    "pk": 2,
+    "fields": {
+      "counters_payment": 2,
+      "communal_payment": 1,
+      "deposit": 25000
+    }
+  },
+  {
+    "model": "realty_specificities.leasepayments",
+    "pk": 3,
+    "fields": {
+      "counters_payment": null,
+      "communal_payment": null,
+      "deposit": 30000
+    }
+  },
+  {
+    "model": "realty_specificities.salesparameters",
+    "pk": 1,
+    "fields": {
+      "housing_type": 1,
+      "sale_type": 1
+    }
+  },
+  {
+    "model": "realty_addresses.city",
+    "pk": 1,
+    "fields": {
+      "name": "Москва"
+    }
+  },
+  {
+    "model": "realty_addresses.district",
+    "pk": 1,
+    "fields": {
+      "name": "САО"
+    }
+  },
+  {
+    "model": "realty_addresses.district",
+    "pk": 2,
+    "fields": {
+      "name": "ЮЗАО"
+    }
+  },
+  {
+    "model": "realty_addresses.zone",
+    "pk": 1,
+    "fields": {
+      "name": "Гагаринский"
+    }
+  },
+  {
+    "model": "realty_addresses.street",
+    "pk": 1,
+    "fields": {
+      "name": "Балтийская",
+      "zone": null,
+      "district": 1,
+      "city": 1
+    }
+  },
+  {
+    "model": "realty_addresses.street",
+    "pk": 2,
+    "fields": {
+      "name": "Ломоносовский проспект",
+      "zone": 1,
+      "district": 2,
+      "city": 1
+    }
+  },
+  {
+    "model": "realty_addresses.street",
+    "pk": 3,
+    "fields": {
+      "name": "Краснодонская",
+      "zone": null,
+      "district": null,
+      "city": 1
+    }
+  },
+  {
+    "model": "realty_addresses.metro",
+    "pk": 1,
+    "fields": {
+      "name": "Сокол"
+    }
+  },
+  {
+    "model": "realty_addresses.metro",
+    "pk": 2,
+    "fields": {
+      "name": "Университет"
+    }
+  },
+  {
+    "model": "realty_addresses.metro",
+    "pk": 3,
+    "fields": {
+      "name": "Люблино"
+    }
+  },
+  {
+    "model": "realty_addresses.address",
+    "pk": 1,
+    "fields": {
+      "house_number": "15",
+      "street": 1,
+      "corpus": null,
+      "building": null,
+      "ownership": null,
+      "latitude": 54.99217,
+      "longitude": 73.370558,
+      "metro": 1,
+      "minutes_to_metro": 10
+    }
+  },
+  {
+    "model": "realty_addresses.address",
+    "pk": 2,
+    "fields": {
+      "house_number": "18",
+      "street": 2,
+      "corpus": null,
+      "building": null,
+      "ownership": null,
+      "latitude": 55.692846,
+      "longitude": 37.540353,
+      "metro": 2,
+      "minutes_to_metro": 6
+    }
+  },
+  {
+    "model": "realty_addresses.address",
+    "pk": 3,
+    "fields": {
+      "house_number": "21",
+      "street": 3,
+      "corpus": "2",
+      "building": null,
+      "ownership": null,
+      "latitude": 54.99217,
+      "longitude": 73.368864,
+      "metro": null,
+      "minutes_to_metro": null
+    }
+  },
+  {
+    "model": "realty.realty",
+    "pk": 1,
+    "fields": {
+      "owner": 2,
+      "realty_type": 1,
+      "address": 2,
+      "about_building": 1,
+      "about_apartment": 1,
+      "common_characteristics": 2,
+      "description": "Тут какое-то текстовое описание квартиры.",
+      "price": 20000000,
+      "commission": 100000,
+      "owner_type": 3,
+      "communication_method": 3,
+      "realty_status": 1,
+      "published_at": "2024-08-18T20:42:50Z",
+      "changed_at": "2024-08-20T21:06:08.038Z"
+    }
+  },
+  {
+    "model": "realty.realty",
+    "pk": 2,
+    "fields": {
+      "owner": 2,
+      "realty_type": 1,
+      "address": 3,
+      "about_building": null,
+      "about_apartment": 2,
+      "common_characteristics": null,
+      "description": "Текст с описанием квартиры.",
+      "price": 30000,
+      "commission": null,
+      "owner_type": 1,
+      "communication_method": 1,
+      "realty_status": 2,
+      "published_at": null,
+      "changed_at": "2024-08-20T20:47:35.737Z"
+    }
+  },
+  {
+    "model": "realty.realty",
+    "pk": 3,
+    "fields": {
+      "owner": 3,
+      "realty_type": 2,
+      "address": 1,
+      "about_building": null,
+      "about_apartment": 3,
+      "common_characteristics": null,
+      "description": "Какое-то описание квартиры.",
+      "price": 40000,
+      "commission": 20000,
+      "owner_type": 3,
+      "communication_method": 2,
+      "realty_status": 1,
+      "published_at": "2024-08-20T20:45:40Z",
+      "changed_at": "2024-08-20T20:47:56.140Z"
+    }
+  },
+  {
+    "model": "realty.sale",
+    "pk": 1,
+    "fields": {
+      "realty": 1,
+      "sales_parameters": 1
+    }
+  },
+  {
+    "model": "realty.rent",
+    "pk": 1,
+    "fields": {
+      "realty": 2,
+      "rental_features": 2,
+      "lease_payments": 2
+    }
+  },
+  {
+    "model": "realty.rent",
+    "pk": 2,
+    "fields": {
+      "realty": 3,
+      "rental_features": null,
+      "lease_payments": 3
+    }
+  },
+  {
+    "model": "chats.chat",
+    "pk": 1,
+    "fields": {
+      "user_from": 3,
+      "user_to": 2,
+      "realty": 1,
+      "created_at": "2024-08-20T20:52:05.147Z",
+      "message": "Привет! Когда можно посмотреть квартиру?",
+      "is_new": true,
+      "is_deleted_from": false,
+      "is_deleted_to": false
+    }
+  },
+  {
+    "model": "chats.chat",
+    "pk": 2,
+    "fields": {
+      "user_from": 2,
+      "user_to": 3,
+      "realty": 1,
+      "created_at": "2024-08-20T20:52:54.693Z",
+      "message": "Можно подъехать завтра с 14 до 18.",
+      "is_new": true,
+      "is_deleted_from": false,
+      "is_deleted_to": false
+    }
+  },
+  {
+    "model": "complaints.complaint",
+    "pk": 1,
+    "fields": {
+      "owner": 3,
+      "realty": 1,
+      "description": "Выложены фотографии чужой квартиры",
+      "is_new": true
+    }
+  },
+  {
+    "model": "notifications.notification",
+    "pk": 1,
+    "fields": {
+      "template": 1,
+      "user_to": 2,
+      "realty": 2,
+      "created_at": "2024-08-20T21:03:11.397Z",
+      "is_new": true
+    }
+  },
+  {
+    "model": "notifications.notification",
+    "pk": 2,
+    "fields": {
+      "template": 2,
+      "user_to": 3,
+      "realty": 3,
+      "created_at": "2024-08-20T21:03:41.371Z",
+      "is_new": true
+    }
+  },
+  {
+    "model": "realty_displays.displayinsearch",
+    "pk": 1,
+    "fields": {
+      "realty": 1,
+      "count": 46
+    }
+  },
+  {
+    "model": "realty_displays.displayinsearch",
+    "pk": 2,
+    "fields": {
+      "realty": 3,
+      "count": 41
+    }
+  },
+  {
+    "model": "realty_displays.displayfullinfo",
+    "pk": 1,
+    "fields": {
+      "realty": 3,
+      "date": "2024-10-14",
+      "count": 15
+    }
+  },
+  {
+    "model": "realty_displays.displayfullinfo",
+    "pk": 2,
+    "fields": {
+      "realty": 1,
+      "date": "2024-10-13",
+      "count": 2
+    }
+  },
+  {
+    "model": "realty_displays.displayfullinfo",
+    "pk": 3,
+    "fields": {
+      "realty": 1,
+      "date": "2024-10-14",
+      "count": 1
+    }
+  },
+  {
+    "model": "realty_photos.realtyphoto",
+    "pk": 1,
+    "fields": {
+      "realty": 1,
+      "image": "realty_photos/img1.jpg"
+    }
+  },
+  {
+    "model": "realty_photos.realtyphoto",
+    "pk": 2,
+    "fields": {
+      "realty": 1,
+      "image": "realty_photos/img2.jpg"
+    }
+  }
+]
